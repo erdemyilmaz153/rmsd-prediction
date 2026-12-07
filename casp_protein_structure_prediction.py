@@ -5,18 +5,25 @@ Dataset:
 Physicochemical Properties of Protein Tertiary Structure (CASP)
 
 Objective:
-Predict RMSD values using physicochemical properties of protein tertiary structure.
+Estimate the quality of predicted protein structures (decoys) by predicting each decoy's RMSD from the true structure
+using physicochemical features calculated from the decoy alone.
 
 Models:
 - Linear Regression
 - Random Forest
 
 Evaluation:
-5-fold cross-validation
-R² score
+- Shuffled (main) and Unshuffled (kept for comparison) 5-fold cross-validation
+- R² score
 
-Best Result:
-Random Forest achieved a mean R² score of approximately 0.67.
+Results:
+Random Forest achieved a mean R² score of approximately 0.67 and Linear Regression achieved approximately 0.28; folds
+of both models have a standard deviation of 0.01.
+
+Key Limitation:
+Decoy limitation: since dataset doesn't contain target IDs, decoys can't be grouped by protein so decoys for the
+same protein end up in both training and test folds. Also, size-related features (e.g. total surface area) may let the
+model partly recognize proteins it has already seen. Thus, R² is probably optimistic for decoys of new proteins.
 '''
 
 import pandas as pd
@@ -30,12 +37,13 @@ from sklearn.preprocessing import StandardScaler
 from sklearn.pipeline import Pipeline
 from sklearn.linear_model import LinearRegression
 from sklearn.ensemble import RandomForestRegressor
-from sklearn.model_selection import cross_val_score
+from sklearn.model_selection import cross_val_score, KFold
 
 
 # 1. Problem definition
 
-# Predicting RMSD (Root Mean Squared Deviation) from physicochemical properties of protein tertiary structure.
+# Estimating the quality of predicted protein structures (decoys): predicting each decoy's RMSD from the true
+# structure using physicochemical features calculated from the decoy alone.
 
 
 # 2. Data loading
@@ -51,6 +59,18 @@ print(df.isnull().sum()) # no missing value in whole dataset
 
 
 # 4. Preprocessing
+
+df = df.rename(columns={
+    'F1': 'Total surface area',
+    'F2': 'Non polar exposed area',
+    'F3': 'Fractional area of exposed non polar residue',
+    'F4': 'Fractional area of exposed non polar part of residue',
+    'F5': 'Molecular mass weighted exposed area',
+    'F6': 'Average deviation from standard exposed area of residue',
+    'F7': 'Euclidian distance',
+    'F8': 'Secondary structure penalty',
+    'F9': 'Spacial Distribution constraints (N,K Value)'
+})
 
 y = df['RMSD']
 X = df.drop('RMSD', axis=1)
@@ -71,7 +91,10 @@ rf_model = RandomForestRegressor(
 
 # Linear Regression models linear relationships, while Random Forest can capture non-linear patterns.
 
+
 # 6. Evaluation
+
+# 6.1. Unshuffled 5-fold CV (kept for comparison)
 
 scores_lr = cross_val_score(
     pipeline_lr,
@@ -92,33 +115,61 @@ scores_rf = cross_val_score(
 print("Linear Regression:", scores_lr.mean()) # 0.28
 print("Random Forest:", scores_rf.mean()) # 0.67
 
+
+# 6.2. Shuffled 5-fold CV (main)
+
+cv = KFold(
+    shuffle=True,
+    n_splits=5,
+    random_state=42
+)
+
+scores_lr_shuffled = cross_val_score(pipeline_lr, X, y, cv=cv, scoring='r2')
+scores_rf_shuffled = cross_val_score(rf_model, X, y, cv=cv, scoring='r2')
+
+print(f"Std for Linear Regression (Shuffled): {scores_lr_shuffled.std()}")
+print(f"Std for Random Forest Regressor (Shuffled): {scores_rf_shuffled.std()}")
+
 # Cross-validation is used to estimate model performance across different data splits.
+
+# Results table
 
 results = pd.DataFrame({
     "Model": ["Linear Regression", "Random Forest"],
-    "Mean R2": [scores_lr.mean(), scores_rf.mean()]
+    "Mean R² - Unshuffled": [scores_lr.mean(), scores_rf.mean()],
+    "Mean R² - Shuffled": [scores_lr_shuffled.mean(), scores_rf_shuffled.mean()],
+    "Std - Shuffled": [scores_lr_shuffled.std(), scores_rf_shuffled.std()]
 })
 
 print(results)
 
+# Comparison of models on a plot
+
 results.plot(
     x="Model",
-    y="Mean R2",
+    y="Mean R² - Shuffled",
     kind="bar"
 )
-
+plt.xticks(rotation=45)
+plt.tight_layout()
 plt.show()
 
 
 # 7. Conclusion
 
-# The relationship between predictors and RMSD is likely non-linear, allowing Random Forest to outperform Linear
-# Regression substantially.
+# With 5-fold cross-validation, Linear Regression model got 0.28 mean R² and Random Forest got 0.67. After using
+# shuffled 5-fold cross-validation, means for the models stayed almost the same. The scores are stable across folds
+# with standard deviation of ~0.01. Because of having no target IDs for the decoys, R² scores are likely optimistic.
+# Random Forest is likely better at recognizing protein-specific patterns than Linear Regression, so part of its
+# advantage may come from recognizing proteins. The gap is probably real, but its size may be overstated.
 
 
 # 8. Limitations
 
-# Possible label noise
-# No external validation dataset
-# Only two regression models were evaluated
+# 1. Decoy limitation: since dataset doesn't contain target IDs, decoys can't be grouped by protein so decoys for the
+# same protein end up in both training and test folds. Also, size-related features (e.g. total surface area) may let
+# the model partly recognize proteins it has already seen. Thus, R² is probably optimistic for decoys of new proteins.
+# 2. No external validation dataset. A meaningful external validation can come from decoys of a later CASP round that
+# are guaranteed to be new proteins.
+
 
